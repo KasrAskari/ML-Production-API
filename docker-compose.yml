@@ -1,0 +1,94 @@
+services:
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: production_packaging_api
+
+    ports:
+      - "8501:8500"
+
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ai_user}:${POSTGRES_PASSWORD:-ai_password}@postgres:5432/${POSTGRES_DB:-prediction_db}
+      REDIS_URL: redis://redis:6379/0
+      CACHE_TTL: ${CACHE_TTL:-300}
+      MODEL_PATH: /app/artifacts/model.joblib
+
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn main:app --host 0.0.0.0 --port 8500"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    restart: unless-stopped
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json, urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8500/health'); assert json.load(r)['status'] == 'healthy'"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+
+  postgres:
+    image: postgres:17
+
+    container_name: production_packaging_postgres
+
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ai_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ai_password}
+      POSTGRES_DB: ${POSTGRES_DB:-prediction_db}
+
+    ports:
+      - "15433:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${POSTGRES_USER:-ai_user} -d ${POSTGRES_DB:-prediction_db}
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    restart: unless-stopped
+
+
+  redis:
+    image: redis:7-alpine
+
+    container_name: production_packaging_redis
+
+    command: redis-server --appendonly yes
+
+    ports:
+      - "16380:6379"
+
+    volumes:
+      - redis_data:/data
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    restart: unless-stopped
+
+
+volumes:
+  postgres_data:
+  redis_data:
